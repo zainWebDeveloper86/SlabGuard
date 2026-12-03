@@ -7,7 +7,6 @@ import {
   LuInfo,
   LuArrowRight,
   LuZap,
-  LuShieldCheck,
   LuRefreshCw,
   LuSparkles,
   LuClock,
@@ -27,6 +26,7 @@ import { axiosServerInstance } from "../../axios.js";
 import BudgetGoalCard from "../../components/Common/BudgetGoalCard";
 import ForecastPeriodDetails from "../../components/Common/ForecastPeriodDetails";
 import { predictionPeriodLabel } from "../../utils/predictionPeriod.js";
+import { getPakistanDay, usePakistanDay } from "../../hooks/usePakistanDay.js";
 
 const PendingBadge = ({ note }) => (
   <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-gray-100 dark:bg-gray-800 text-gray-400 px-2 py-1 rounded-full border border-dashed border-gray-300 dark:border-gray-700">
@@ -35,12 +35,16 @@ const PendingBadge = ({ note }) => (
 );
 
 const PredictionBill = () => {
+  const pakistanDay = usePakistanDay();
   const navigate = useNavigate();
-  const [prediction, setPrediction] = useState(null);
+  const [storedPrediction, setPrediction] = useState(null);
   const [threshold, setThreshold] = useState(200);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadingPrediction, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [predictionNotice, setPredictionNotice] = useState(null);
+  const [checkedDay, setCheckedDay] = useState(null);
+  const prediction = checkedDay === pakistanDay ? storedPrediction : null;
+  const isLoading = loadingPrediction || checkedDay !== pakistanDay;
 
   useEffect(() => {
     let active = true;
@@ -49,6 +53,8 @@ const PredictionBill = () => {
       axiosServerInstance.get("/tariff"),
     ]).then(([predRes, tariffRes]) => {
       if (!active) return;
+      setPrediction(null);
+      setPredictionNotice(null);
       if (predRes.data.success && predRes.data.hasPrediction) {
         setPrediction(predRes.data.prediction);
       } else if (predRes.data.success) {
@@ -60,17 +66,25 @@ const PredictionBill = () => {
         if (slabs?.length) setThreshold(slabs[slabs.length - 1].rangeTo);
       }
     }).catch((error) => {
-      if (active) toast.error(error.response?.data?.message || "Failed to load prediction");
+      if (active) {
+        setPrediction(null);
+        setPredictionNotice(null);
+        toast.error(error.response?.data?.message || "Failed to load prediction");
+      }
     }).finally(() => {
-      if (active) setIsLoading(false);
+      if (active) {
+        setCheckedDay(pakistanDay);
+        setIsLoading(false);
+      }
     });
     return () => { active = false; };
-  }, []);
+  }, [pakistanDay]);
 
   const handleGenerate = async () => {
     setIsGenerating(true);
     try {
       const res = await axiosServerInstance.post("/prediction/generate");
+      if (pakistanDay !== getPakistanDay()) return;
       if (res.data.success) {
         setPrediction(res.data.prediction);
         setPredictionNotice(null);
@@ -275,28 +289,24 @@ const PredictionBill = () => {
                 </ResponsiveContainer>
               </div>
 
-              {/* SMART SAVING ASSISTANT — real, rules-engine-computed savings */}
+              {/* Tariff-based scenario, separate from the dashboard assistant. */}
               <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-                {prediction.savingSuggestion ? (
+                {typeof prediction.savingSuggestion?.message === "string" && prediction.savingSuggestion.message.trim() ? (
                   <div className="p-4 border border-amber-200 bg-amber-50 dark:bg-amber-500/5 dark:border-amber-500/20 rounded-2xl md:col-span-2">
                     <div className="flex items-center gap-2 text-amber-600 mb-1 font-black text-sm">
-                      <LuTriangleAlert size={18} /> SMART SAVING SUGGESTION
+                      <LuTriangleAlert size={18} /> USAGE REDUCTION SCENARIO
                     </div>
                     <p className="text-xs text-amber-700 dark:text-amber-400">
                       {prediction.savingSuggestion.message}
                     </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <PendingBadge note="Appliance-specific advice (needs Appliance Profile)" />
-                    </div>
                   </div>
                 ) : (
-                  <div className="p-4 border border-emerald-200 bg-emerald-50 dark:bg-emerald-500/5 dark:border-emerald-500/20 rounded-2xl md:col-span-2">
-                    <div className="flex items-center gap-2 text-emerald-600 mb-1 font-black text-sm">
-                      <LuShieldCheck size={18} /> ON TRACK
+                  <div className="p-4 border border-gray-200 bg-gray-50 dark:bg-gray-800/50 dark:border-gray-700 rounded-2xl md:col-span-2">
+                    <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400 mb-1 font-black text-sm">
+                      <LuInfo size={18} /> USAGE REDUCTION SCENARIO
                     </div>
-                    <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                      Your predicted usage is within the {threshold}-unit
-                      protected threshold. Keep it up!
+                    <p className="text-xs text-gray-600 dark:text-gray-400">
+                      No usage-reduction scenario is available for this prediction.
                     </p>
                   </div>
                 )}

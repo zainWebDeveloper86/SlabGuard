@@ -141,12 +141,105 @@ test("overnight peak split uses Pakistan hours", async (t) => {
   assert.equal(f.saved[0].peakUnits, 4);
   assert.equal(f.saved[0].offPeakUnits, 1);
 });
+for (const [name, logs, expected, peakHours] of [
+  ["both parts round upward", [reading(18, 0.125), reading(8, 0.125)], [0.25, 0.13, 0.12]],
+  ["both parts round downward", [reading(18, 0.124), reading(8, 0.124)], [0.25, 0.12, 0.13]],
+  ["values above the rounding boundary", [reading(18, 0.126), reading(8, 0.126)], [0.25, 0.13, 0.12]],
+  ["sub-hundredth readings", [reading(18, 0.004), reading(8, 0.004)], [0.01, 0, 0.01]],
+  ["rounded peak cannot exceed rounded total", [reading(18, 0.006), reading(8, 0.006)], [0.01, 0.01, 0]],
+  ["all peak", [reading(18, 0.125)], [0.13, 0.13, 0]],
+  ["all off-peak", [reading(8, 0.125)], [0.13, 0, 0.13]],
+  ["recorded zero", [reading(18, 0), reading(8, 0)], [0, 0, 0]],
+  ["overnight start/end boundaries", [reading(22, 0.125), reading(2, 0.125)], [0.25, 0.13, 0.12], { startHour: 22, endHour: 2 }],
+]) {
+  test(`decimal peak/off-peak split conserves the daily total: ${name}`, async (t) => {
+    const f = fixtures(t, { logs, ...(peakHours ? { peakHours } : {}) });
+    await aggregateSpecificDate(date);
+    const row = f.saved[0];
+    assert.deepEqual([row.totalUnits, row.peakUnits, row.offPeakUnits], expected);
+    assert.equal(Math.round(row.peakUnits * 100) + Math.round(row.offPeakUnits * 100), Math.round(row.totalUnits * 100));
+    assert.ok(row.peakUnits >= 0 && row.offPeakUnits >= 0);
+    assert.equal(row.hoursLogged, logs.length);
+  });
+}
+
+test("decimal split is stable on rerun and recalculates when a late reading arrives", async (t) => {
+  const f = fixtures(t, { logs: [reading(18, 0.125), reading(8, 0.125)] });
+  await aggregateSpecificDate(date);
+  await aggregateSpecificDate(date);
+  assert.equal(f.saved.length, 1);
+  assert.deepEqual([f.saved[0].totalUnits, f.saved[0].peakUnits, f.saved[0].offPeakUnits], [0.25, 0.13, 0.12]);
+  f.logs.push(reading(9, 0.125));
+  await aggregateSpecificDate(date);
+  assert.equal(f.saved.length, 1);
+  assert.deepEqual([f.saved[0].totalUnits, f.saved[0].peakUnits, f.saved[0].offPeakUnits], [0.38, 0.13, 0.25]);
+  assert.equal(f.saved[0].hoursLogged, 3);
+});
+
+test("single-phase decimal totals retain the existing unsplit fields", async (t) => {
+  const f = fixtures(t, { meterType: "single", logs: [reading(18, 0.125), reading(8, 0.125)] });
+  await aggregateSpecificDate(date);
+  assert.deepEqual([f.saved[0].totalUnits, f.saved[0].peakUnits, f.saved[0].offPeakUnits], [0.25, 0, 0]);
+});
+
 test("single-phase consumers keep existing no-ToU split behavior", async (t) => {
   const f = fixtures(t, { logs: [reading(18)], meterType: "single" });
   await aggregateSpecificDate(date);
   assert.equal(f.saved[0].totalUnits, 1);
   assert.equal(f.saved[0].peakUnits, 0);
   assert.equal(f.saved[0].offPeakUnits, 0);
+});
+
+for (const [name, tariff] of [
+  ["missing tariff", null],
+  ["missing window", {}],
+  ["invalid equal-hour window", { peakHours: { startHour: 18, endHour: 18 } }],
+  ["only a future seasonal revision", { peakScheduleVersions: [{
+    effectiveFrom: "2027-01-01",
+    months: Array.from({ length: 12 }, (_, i) => ({ month: i + 1, startHour: 18, endHour: 22 })),
+  }] }],
+]) {
+  test(`single-phase totals still aggregate with ${name}`, async (t) => {
+    const f = fixtures(t, { logs: [reading(0, 0), reading(18, 2.5)], meterType: "single" });
+    t.mock.method(Tariff, "findOne", async () => tariff);
+    assert.equal(await aggregateSpecificDate(date), 1);
+    assert.equal(f.saved[0].totalUnits, 2.5);
+    assert.equal(f.saved[0].hoursLogged, 2);
+    assert.equal(f.saved[0].peakUnits, 0);
+    assert.equal(f.saved[0].offPeakUnits, 0);
+  });
+
+  test(`three-phase readings still require a valid schedule with ${name}`, async (t) => {
+    const f = fixtures(t, { logs: [reading(18, 2.5)] });
+    t.mock.method(Tariff, "findOne", async () => tariff);
+    await assert.rejects(aggregateSpecificDate(date), /Invalid peak window: no saved schedule for this date/);
+    assert.equal(f.writes.length, 0);
+  });
+}
+
+test("an invalid three-phase schedule does not block a later single-phase account", async (t) => {
+  const f = fixtures(t, { logs: [reading(18, 2.5)] });
+  t.mock.method(Tariff, "findOne", async () => null);
+  t.mock.method(User, "find", () => ({ select: async () => [
+    { _id: "three-first", meterType: "three" }, { _id: "a", meterType: "single" },
+  ] }));
+  await assert.rejects(aggregateSpecificDate(date), /Invalid peak window: no saved schedule for this date/);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.saved[0].user, "a");
+  assert.equal(f.saved[0].totalUnits, 2.5);
+  assert.equal(f.saved[0].peakUnits, 0);
+  assert.equal(f.saved[0].offPeakUnits, 0);
+});
+
+test("a three-phase account with no readings needs no split and does not block single-phase totals", async (t) => {
+  const f = fixtures(t, { meterType: "single" });
+  t.mock.method(Tariff, "findOne", async () => null);
+  t.mock.method(User, "find", () => ({ select: async () => [
+    { _id: "empty-three", meterType: "three" }, { _id: "a", meterType: "single" },
+  ] }));
+  t.mock.method(HourlyUsage, "find", async (filter) => filter.user === "a" ? [reading(18, 2.5)] : []);
+  assert.equal(await aggregateSpecificDate(date), 1);
+  assert.equal(f.saved[0].totalUnits, 2.5);
 });
 test("yesterday and backfill respect Pakistan New Year and weekends", async (t) => {
   const f = fixtures(t);

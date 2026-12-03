@@ -1,11 +1,13 @@
 // backend/controllers/applianceProfile.controller.js
 import ApplianceProfile from "../models/applianceProfile.model.js";
 import catchAsyncErrors from "../middleware/catchAsyncErrors.js";
+import { normalizeApplianceUpdate } from "../utils/applianceProfile.js";
 
 export const saveApplianceProfile = catchAsyncErrors(async (req, res, next) => {
+  const update = normalizeApplianceUpdate(req.body);
   const profile = await ApplianceProfile.findOneAndUpdate(
     { user: req.user._id },
-    { $set: req.body },
+    { $set: update },
     {
       upsert: true,
       new: true,

@@ -10,7 +10,7 @@ import { isCurrentPrediction } from "../utils/forecastPeriod.js";
 import { checkProphetHealth } from "../services/prophetClient.service.js";
 import { recordSystemEvent } from "../services/systemEvents.service.js";
 
-export const ADMIN_USER_FIELDS = "fullName username email role referenceNo meterType sanctionedLoad isActive createdAt lastSyncedAt unitTarget budgetGoal readingSchedule";
+export const ADMIN_USER_FIELDS = "fullName username email role referenceNo meterType sanctionedLoad isActive createdAt lastSyncedAt unitTarget budgetGoal readingSchedule weatherLocation";
 
 export const getUserDetail = catchAsyncErrors(async (req, res, next) => {
   if (!/^[a-f\d]{24}$/i.test(req.params.id)) return next(new ErrorHandler("Invalid user ID", 400));
@@ -25,7 +25,7 @@ export const getUserDetail = catchAsyncErrors(async (req, res, next) => {
     reading("simulator"), reading("esp32"),
   ]);
   res.status(200).json({ success: true, detail: {
-    user, bills, prediction: isCurrentPrediction(savedPrediction, user.readingSchedule) ? savedPrediction : null,
+    user, bills, prediction: isCurrentPrediction(savedPrediction, user.readingSchedule, new Date(), user.weatherLocation ?? null) ? savedPrediction : null,
     readings: { simulator, esp32 },
   } });
 });

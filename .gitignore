@@ -74,3 +74,7 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# other folders and files
+presentation-output
+PROJECT_HANDOFF.md

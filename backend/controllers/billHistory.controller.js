@@ -196,7 +196,7 @@ export const getBillingSummary = catchAsyncErrors(async (req, res, next) => {
   const savedPrediction = await Prediction.findOne({
     user: userId,
   }).sort({ updatedAt: -1 });
-  const livePrediction = isCurrentPrediction(savedPrediction, req.user.readingSchedule, now) ? savedPrediction : null;
+  const livePrediction = isCurrentPrediction(savedPrediction, req.user.readingSchedule, now, req.user.weatherLocation ?? null) ? savedPrediction : null;
 
   const hasData = !!lastBilledSummary || daysThisMonth.length > 0 || !!livePrediction;
 

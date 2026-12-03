@@ -144,6 +144,49 @@ for (const [name, alter] of [
   });
 }
 
+for (const [name, value] of [
+  ["null", null], ["undefined", undefined], ["array", []],
+  ["string", "invalid"], ["number", 10], ["boolean", false], ["empty object", {}],
+]) {
+  test(`malformed forecast point (${name}) rejects the whole daily response safely`, async (t) => {
+    setup(t, october(), (points) => points.map((point, index) => index === 0 ? value : point));
+    assert.equal(await predictCurrentMonthProjection("user", now), null);
+  });
+}
+
+test("malformed daily response allows the controller to save the monthly fallback", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: now.getTime() });
+  setup(t, october(), (points) => points.map((point, index) => index === points.length - 1 ? null : point));
+  t.mock.method(Tariff, "findOne", async () => DEFAULT_TARIFF);
+  t.mock.method(User, "findById", async () => ({ meterType: "single", sanctionedLoad: 0 }));
+  t.mock.method(BillHistory, "find", () => ({ sort: () => ({ limit: async () => [{ units: 200 }, { units: 100 }] }) }));
+  t.mock.method(BillHistory, "findOne", () => ({ sort: async () => ({ month: "Sep26" }) }));
+  const save = t.mock.method(Prediction, "findOneAndUpdate", async (_filter, update) => update.$set);
+  const { status, data } = await generate();
+  assert.equal(status, 200);
+  assert.equal(data.prediction.modelVersion, "moving-average-v1");
+  assert.equal(data.prediction.predictedUnits, 167);
+  assert.equal(data.prediction.monthsUsed, 2);
+  assert.equal(data.prediction.month, "after-Sep26");
+  assert.equal(data.prediction.daysUsed, null);
+  assert.equal(data.prediction.projection, null);
+  assert.equal(data.prediction.forecastContext.fallbackReason, "daily-forecast-unavailable");
+  assert.equal(save.mock.callCount(), 1);
+});
+
+test("malformed daily response without enough monthly history returns useful 400 and saves nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: now.getTime() });
+  setup(t, october(), (points) => points.map((point, index) => index === 0 ? null : point));
+  t.mock.method(BillHistory, "find", () => ({ sort: () => ({ limit: async () => [{ units: 200 }] }) }));
+  const save = t.mock.method(Prediction, "findOneAndUpdate", () => assert.fail("Must not save an unavailable prediction"));
+  await assert.rejects(generate(), (error) => {
+    assert.equal(error.statusCode, 400);
+    assert.match(error.message, /fallback needs at least 2 months/);
+    return true;
+  });
+  assert.equal(save.mock.callCount(), 0);
+});
+
 test("Python failure allows the existing monthly-history fallback", async (t) => {
   const request = setup(t, october());
   request.mock.mockImplementation(async () => { throw new Error("unavailable"); });

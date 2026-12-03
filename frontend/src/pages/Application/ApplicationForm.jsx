@@ -13,6 +13,7 @@ import {
   LuUtensilsCrossed,
 } from "react-icons/lu";
 import { FaHome } from "react-icons/fa";
+import { AC_POWER_OPTIONS, AC_HOURS_OPTIONS } from "../../utils/acProfileOptions.js";
 
 const TOTAL_STEPS = 4;
 
@@ -41,7 +42,7 @@ const StepIndicator = ({ step }) => (
   </div>
 );
 
-const ApplicationForm = ({ onComplete }) => {
+const ApplicationForm = () => {
   const navigate = useNavigate();
   const { user, login } = useAuth();
   const [step, setStep] = useState(1);
@@ -60,12 +61,16 @@ const ApplicationForm = ({ onComplete }) => {
     ac_qty: 0,
     ac_type: "Inverter",
     ac_ton: "1.5",
+    ac_input_watts: "",
+    ac_daily_hours: "",
+    ac_input_watts_custom: false,
+    ac_daily_hours_custom: false,
     fridge_qty: 1,
     // Step 3 — kitchen/heavy load
-    oven_type: "Microwave",
+    oven_type: "None",
     water_pump_hrs: "1-2 Hours",
     geyser_type: "Gas",
-    washing_machine_freq: "3 times a week",
+    washing_machine_freq: "2-3 times a week",
     // Step 4 — lifestyle (meterType removed from here — asked once, in step 1)
     occupancy: "Occupied",
     consentToAlerts: false,
@@ -92,13 +97,42 @@ const ApplicationForm = ({ onComplete }) => {
     return true;
   };
 
+  const validateCooling = () => {
+    for (const [field, label] of [["ac_qty", "AC"], ["fridge_qty", "Refrigerator"]]) {
+      const value = formData[field];
+      if (String(value).trim() === "" || !Number.isSafeInteger(Number(value)) || Number(value) < 0) {
+        toast.error(`${label} quantity must be a non-negative whole number`);
+        return false;
+      }
+    }
+    if (!Number.isFinite(Number(formData.ac_ton)) || Number(formData.ac_ton) <= 0) {
+      toast.error("AC tonnage must be a positive number");
+      return false;
+    }
+    if (Number(formData.ac_qty) > 0) {
+      const power = String(formData.ac_input_watts).trim();
+      const hours = String(formData.ac_daily_hours).trim();
+      if (power !== "" && (!Number.isFinite(Number(power)) || Number(power) <= 0)) {
+        toast.error("AC input power must be a positive number in watts");
+        return false;
+      }
+      if (hours !== "" && (!Number.isFinite(Number(hours)) || Number(hours) < 0 || Number(hours) > 24)) {
+        toast.error("AC daily use must be between 0 and 24 hours");
+        return false;
+      }
+    }
+    return true;
+  };
+
   const nextStep = () => {
     if (step === 1 && !validateStep1()) return;
+    if (step === 2 && !validateCooling()) return;
     setStep(step + 1);
   };
   const prevStep = () => setStep(step - 1);
 
   const handleFinish = async () => {
+    if (!validateStep1() || !validateCooling()) return;
     setIsSaving(true);
     try {
       // 1. Core account info — required, this is the critical save.
@@ -109,23 +143,20 @@ const ApplicationForm = ({ onComplete }) => {
         unitTarget: Number(formData.unitTarget),
       });
 
-      if (appRes.data.success) {
-        const updatedUser = appRes.data.user;
-        login({ ...user, ...updatedUser });
-
-        // Redirect to home
-        navigate("/home", { replace: true });
-        toast.success("Setup complete!");
-      }
+      if (!appRes.data.success) throw new Error(appRes.data.message || "Failed to save your application");
 
       // 2. Appliance profile — enrichment data, saved separately.
       // If this fails, the user's core account is still set up correctly,
-      // so we don't block navigation on it — just warn.
+      // so a failure still allows setup to finish, with a clear warning.
+      let appliancesSaved = false;
       try {
-        await axiosServerInstance.put("/appliance-profile", {
+        const optionalNumber = (value) => String(value).trim() === "" ? null : Number(value);
+        const applianceRes = await axiosServerInstance.put("/appliance-profile", {
           acQty: Number(formData.ac_qty),
           acType: formData.ac_type,
           acTonnage: Number(formData.ac_ton),
+          acInputWatts: Number(formData.ac_qty) > 0 ? optionalNumber(formData.ac_input_watts) : null,
+          acDailyHours: Number(formData.ac_qty) > 0 ? optionalNumber(formData.ac_daily_hours) : null,
           fridgeQty: Number(formData.fridge_qty),
           ovenType: formData.oven_type,
           waterPumpHours: formData.water_pump_hrs,
@@ -133,15 +164,22 @@ const ApplicationForm = ({ onComplete }) => {
           washingMachineFreq: formData.washing_machine_freq,
           occupancy: formData.occupancy,
           consentToAlerts: formData.consentToAlerts,
-        });
-      } catch (error) {
+        }, { timeout: 10000 });
+        if (!applianceRes.data.success) throw new Error("Appliance profile was not saved");
+        appliancesSaved = true;
+      } catch {
         toast.error(
           "Account saved, but appliance details failed — you can add them later in Settings.",
         );
       }
+      // Let the appliance save finish before account updates/navigation can
+      // unmount this form. Existing account-only completion remains supported.
+      login({ ...user, ...appRes.data.user });
+      navigate("/home", { replace: true });
+      if (appliancesSaved) toast.success("Setup complete!");
     } catch (error) {
       toast.error(
-        error.response?.data?.message || "Failed to save your application",
+        error.response?.data?.message || error.message || "Failed to save your application",
       );
     } finally {
       setIsSaving(false);
@@ -326,6 +364,7 @@ const ApplicationForm = ({ onComplete }) => {
                   type="number"
                   name="ac_qty"
                   min="0"
+                  step="1"
                   value={formData.ac_qty}
                   onChange={handleChange}
                   className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none"
@@ -365,6 +404,44 @@ const ApplicationForm = ({ onComplete }) => {
                       <option value="2.0">2.0</option>
                     </select>
                   </div>
+                  <fieldset className="md:col-span-2 space-y-3">
+                    <legend className="text-xs font-black uppercase text-gray-400 ml-2">One AC — optional details</legend>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {[
+                        { field: "ac_input_watts", label: "Input Power (W)", options: AC_POWER_OPTIONS, unit: "W" },
+                        { field: "ac_daily_hours", label: "Daily Use (Hours)", options: AC_HOURS_OPTIONS, unit: "hours", max: 24 },
+                      ].map(({ field, label, options, unit, max }) => (
+                        <div key={field} className="space-y-2">
+                          <label htmlFor={`setup_${field}`} className="text-[10px] font-black uppercase text-gray-400 ml-2">{label}</label>
+                          <select id={`setup_${field}`}
+                            value={formData[`${field}_custom`] ? "custom" : String(formData[field])}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setFormData({ ...formData,
+                                [field]: value === "custom" ? formData[field] : value,
+                                [`${field}_custom`]: value === "custom",
+                              });
+                            }}
+                            className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none">
+                            <option value="">Not sure / leave blank</option>
+                            {options.map((value) => <option key={value} value={String(value)}>{value} {unit}</option>)}
+                            <option value="custom">Custom</option>
+                          </select>
+                          {formData[`${field}_custom`] && (
+                            <div className="space-y-2">
+                              <label htmlFor={`setup_${field}_custom`} className="text-xs font-bold text-gray-500 dark:text-gray-400">{`Custom ${label}`}</label>
+                              <input id={`setup_${field}_custom`} type="number" min="0" max={max} step="any"
+                                value={formData[field]}
+                                onChange={(e) => setFormData({ ...formData, [field]: e.target.value })}
+                                placeholder="Enter exact value"
+                                className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none" />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">For one AC only. Use electrical input watts, not cooling capacity.</p>
+                  </fieldset>
                 </>
               )}
 
@@ -373,17 +450,15 @@ const ApplicationForm = ({ onComplete }) => {
                 <label className="text-[10px] font-black uppercase text-gray-400 ml-2">
                   Refrigerator Qty
                 </label>
-                <select
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
                   name="fridge_qty"
                   value={formData.fridge_qty}
                   onChange={handleChange}
                   className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none"
-                >
-                  <option value="0">0</option>
-                  <option value="1">1</option>
-                  <option value="2">2</option>
-                  <option value="3">3+</option>
-                </select>
+                />
               </div>
             </div>
           </div>
@@ -428,6 +503,7 @@ const ApplicationForm = ({ onComplete }) => {
                   onChange={handleChange}
                   className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none"
                 >
+                  <option>None</option>
                   <option>Less than 1 Hour</option>
                   <option>1-2 Hours</option>
                   <option>More than 2 Hours</option>
@@ -469,6 +545,7 @@ const ApplicationForm = ({ onComplete }) => {
                   onChange={handleChange}
                   className="w-full bg-gray-50 dark:bg-gray-900 border-none rounded-2xl px-5 py-4 font-bold dark:text-white outline-none"
                 >
+                  <option>None</option>
                   <option>1 time a week</option>
                   <option>2-3 times a week</option>
                   <option>4-5 times a week</option>
@@ -537,6 +614,18 @@ const ApplicationForm = ({ onComplete }) => {
                     {formData.occupancy}
                   </span>
                 </div>
+                {Number(formData.ac_qty) > 0 && (
+                  <>
+                    <div className="flex justify-between border-b dark:border-gray-700 py-1">
+                      <span className="text-gray-500 uppercase">One AC power:</span>
+                      <span className="font-bold dark:text-white">{formData.ac_input_watts === "" ? "—" : `${formData.ac_input_watts} W`}</span>
+                    </div>
+                    <div className="flex justify-between border-b dark:border-gray-700 py-1">
+                      <span className="text-gray-500 uppercase">Daily use:</span>
+                      <span className="font-bold dark:text-white">{formData.ac_daily_hours === "" ? "—" : `${formData.ac_daily_hours} hours`}</span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 

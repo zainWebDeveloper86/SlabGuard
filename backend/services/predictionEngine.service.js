@@ -5,6 +5,7 @@ import { callProphetService } from "./prophetClient.service.js";
 import { resolveForecastPeriod } from "../utils/forecastPeriod.js";
 import { shiftPakistanDate } from "../utils/pakistanTime.js";
 import { recordSystemEvent } from "./systemEvents.service.js";
+import { forecastWeatherService } from "./forecastWeather.service.js";
 
 const MIN_DAILY_POINTS_FOR_PROPHET = 10;
 
@@ -14,7 +15,7 @@ const pakistanDay = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
-export async function predictCurrentMonthProjection(userId, now = new Date(), schedule = {}) {
+export async function predictCurrentMonthProjection(userId, now = new Date(), schedule = {}, weatherLocation = null) {
   const today = pakistanDay.format(now);
   const period = resolveForecastPeriod(schedule, now);
   const targetDates = [];
@@ -36,17 +37,24 @@ export async function predictCurrentMonthProjection(userId, now = new Date(), sc
     const weekday = new Date(ds + "T00:00:00Z").getUTCDay();
     observed.set(ds, {
       ds, y: daily.totalUnits,
-      temp: Number.isFinite(daily.avgTemp) ? daily.avgTemp : null,
+      temp: null,
       is_holiday: weekday === 0 || weekday === 6,
     });
   }
   if (observed.size < MIN_DAILY_POINTS_FOR_PROPHET) return null;
   const history = [...observed.values()].sort((a, b) => a.ds.localeCompare(b.ds));
+  const weather = await forecastWeatherService.temperatures(weatherLocation, {
+    historyDates: history.map((point) => point.ds), targetDates, now,
+  });
+  for (const point of history) point.temp = weather.points.get(point.ds) ?? null;
+  const temperatures = targetDates.filter((ds) => weather.points.has(ds))
+    .map((ds) => ({ ds, temp: weather.points.get(ds) }));
 
   let forecastResult;
   try {
     forecastResult = await callProphetService(history, targetDates.length, {
       forecastStart: targetDates[0], forecastEnd: targetDates.at(-1),
+      temperatures,
     });
   } catch (error) {
     void recordSystemEvent("forecast.failed", { actorId: userId });
@@ -60,7 +68,8 @@ export async function predictCurrentMonthProjection(userId, now = new Date(), sc
   if (!Array.isArray(points) || points.length !== targetDates.length) return null;
   const byDate = new Map();
   for (const point of points) {
-    if (!targetDates.includes(point.ds) || byDate.has(point.ds) ||
+    if (!point || typeof point !== "object" || Array.isArray(point) ||
+        !targetDates.includes(point.ds) || byDate.has(point.ds) ||
         !Number.isFinite(point.yhat) || point.yhat < 0 ||
         !Number.isFinite(point.yhat_lower) || point.yhat_lower < 0 ||
         !Number.isFinite(point.yhat_upper) || point.yhat_upper < point.yhat_lower) return null;
@@ -92,6 +101,13 @@ export async function predictCurrentMonthProjection(userId, now = new Date(), sc
     predictedUnits, confidence, daysUsed: history.length,
     modelVersion: forecastResult.modelVersion,
     usedTemperatureRegressor: forecastResult.usedTemperatureRegressor,
+    weatherContext: {
+      location: weather.location, provider: "Open-Meteo",
+      usedTemperatureRegressor: forecastResult.usedTemperatureRegressor === true,
+      suppliedTrainingDays: history.filter((point) => point.temp !== null).length,
+      suppliedEstimatedDays: temperatures.filter((point) => !observed.has(point.ds)).length,
+      missingTemperatureAssumption: "training-mean-when-regressor-enabled",
+    },
     projection: {
       ...period,
       observedDays: measuredDates.length, estimatedDays: estimatedDates.length,

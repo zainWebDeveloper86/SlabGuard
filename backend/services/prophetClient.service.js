@@ -12,12 +12,13 @@ export async function checkProphetHealth() {
 
 // Thin wrapper around the Python microservice — keeps the HTTP details
 // (URL, timeout) in one place, not scattered across the prediction engine.
-export async function callProphetService(history, daysToForecast, { forecastStart, forecastEnd } = {}) {
+export async function callProphetService(history, daysToForecast, { forecastStart, forecastEnd, temperatures = [] } = {}) {
   const res = await axios.post(
     `${PROPHET_SERVICE_URL}/forecast`,
     {
       history, days_to_forecast: daysToForecast,
       forecast_start: forecastStart, forecast_end: forecastEnd,
+      temperatures,
     },
     // Real fitting can approach 15 seconds on the local Windows setup.
     { timeout: 60000 },

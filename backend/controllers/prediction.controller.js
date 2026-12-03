@@ -17,7 +17,7 @@ export const generatePrediction = catchAsyncErrors(async (req, res, next) => {
   // daily data isn't available yet, or the Python service is unreachable.
   const now = new Date();
   const period = resolveForecastPeriod(req.user.readingSchedule, now);
-  let forecast = await predictCurrentMonthProjection(req.user._id, now, req.user.readingSchedule);
+  let forecast = await predictCurrentMonthProjection(req.user._id, now, req.user.readingSchedule, req.user.weatherLocation);
   let targetMonth;
 
   if (forecast) {
@@ -91,6 +91,7 @@ export const generatePrediction = catchAsyncErrors(async (req, res, next) => {
         forecastContext: {
           periodKey: period.periodKey, scheduleKey: period.scheduleKey,
           fallbackReason: forecast.projection ? period.fallbackReason ?? null : "daily-forecast-unavailable",
+          weather: forecast.weatherContext ?? null,
         },
       },
     },
@@ -106,9 +107,9 @@ export const getMyPrediction = catchAsyncErrors(async (req, res, next) => {
     updatedAt: -1,
   });
 
-  if (!isCurrentPrediction(prediction, req.user.readingSchedule)) {
+  if (!isCurrentPrediction(prediction, req.user.readingSchedule, new Date(), req.user.weatherLocation ?? null)) {
     return res.status(200).json({ success: true, hasPrediction: false,
-      message: prediction ? "Your reading schedule or forecast period changed. Generate a fresh prediction." : null });
+      message: prediction ? "Your forecast settings or period changed. Generate a fresh prediction." : null });
   }
   res.status(200).json({ success: true, hasPrediction: true, prediction });
 });

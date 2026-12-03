@@ -30,6 +30,8 @@ import DashboardWeather from "../../components/Common/DashboardWeather";
 import PeakHoursCountdown from "../../components/Common/PeakHoursCountdown";
 import ForecastPeriodDetails from "../../components/Common/ForecastPeriodDetails";
 import { predictionPeriodLabel } from "../../utils/predictionPeriod.js";
+import { usePakistanDay } from "../../hooks/usePakistanDay.js";
+import SmartSavingAssistant from "../../components/Common/SmartSavingAssistant";
 
 const PendingBadge = ({ note }) => (
   <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-gray-100 dark:bg-gray-800 text-gray-400 px-2 py-1 rounded-full border border-dashed border-gray-300 dark:border-gray-700">
@@ -76,12 +78,24 @@ const StatCard = ({ title, value, unit, icon, color, bg }) => (
 );
 
 const Home = () => {
+  const pakistanDay = usePakistanDay();
   const { loading, user } = useAuth();
-  const [summary, setSummary] = useState(null);
-  const [dailyUsage, setDailyUsage] = useState([]);
-  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
+  const forecastScope = JSON.stringify([
+    pakistanDay,
+    user?.weatherLocation?.id ?? null,
+    user?.weatherLocation?.latitude ?? null,
+    user?.weatherLocation?.longitude ?? null,
+  ]);
+  const [storedSummary, setSummary] = useState(null);
+  const [storedDailyUsage, setDailyUsage] = useState([]);
+  const [loadingSummary, setIsLoadingSummary] = useState(true);
+  const [checkedDay, setCheckedDay] = useState(null);
+  const summary = checkedDay === forecastScope ? storedSummary : null;
+  const dailyUsage = checkedDay === forecastScope ? storedDailyUsage : [];
+  const isLoadingSummary = loadingSummary || checkedDay !== forecastScope;
 
   useEffect(() => {
+    let active = true;
     const fetchData = async () => {
       try {
         const [summaryRes, dailyRes] = await Promise.all([
@@ -89,18 +103,29 @@ const Home = () => {
           axiosServerInstance.get("/usage/daily/me"),
         ]);
 
-        if (summaryRes.data.success) setSummary(summaryRes.data);
-        if (dailyRes.data.success) setDailyUsage(dailyRes.data.days);
+        if (!active) return;
+        setSummary(summaryRes.data.success ? summaryRes.data : null);
+        setDailyUsage(dailyRes.data.success ? dailyRes.data.days : []);
       } catch (error) {
-        toast.error(
-          error.response?.data?.message || "Failed to load dashboard data",
-        );
+        if (active) {
+          setSummary(null);
+          setDailyUsage([]);
+          toast.error(
+            error.response?.data?.message || "Failed to load dashboard data",
+          );
+        }
       } finally {
-        setIsLoadingSummary(false);
+        if (active) {
+          setCheckedDay(forecastScope);
+          setIsLoadingSummary(false);
+        }
       }
     };
     fetchData();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [forecastScope]);
 
   const hasData = summary?.hasData;
   const threshold = summary?.protectedThreshold ?? 200;
@@ -170,7 +195,11 @@ const Home = () => {
             <StatCard
               title="Projected Bill"
               value={prediction ? `₨ ${prediction.predictedBill}` : "—"}
-              unit={prediction ? predictionPeriodLabel(prediction) : "Not generated yet"}
+              unit={
+                prediction
+                  ? predictionPeriodLabel(prediction)
+                  : "Not generated yet"
+              }
               icon={<LuChartLine size={20} />}
               color="text-emerald-500"
               bg="bg-emerald-50 dark:bg-emerald-500/10"
@@ -320,27 +349,7 @@ const Home = () => {
             </div>
           </div>
 
-          {/* SMART SAVING NUDGE — still pending */}
-          <div className="md:col-span-2 bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/20 p-8 rounded-[35px] relative group overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <PendingBadge note="Smart Saving Assistant engine" />
-            </div>
-            <div className="flex items-center gap-4">
-              <div className="p-4 bg-white dark:bg-gray-900 rounded-2xl text-indigo-500 shadow-sm">
-                <LuZap size={24} />
-              </div>
-              <div>
-                <h4 className="text-lg font-black text-gray-900 dark:text-white">
-                  Smart Saving Assistant
-                </h4>
-                <p className="text-sm text-gray-600 dark:text-gray-400">
-                  Reducing your **AC usage by 1.5 hours** daily for the next 5
-                  days can save you
-                  <span className="text-indigo-600 font-bold"> Rs. 5,200</span>.
-                </p>
-              </div>
-            </div>
-          </div>
+          <SmartSavingAssistant day={pakistanDay} />
 
           {/* THIS MONTH: SO FAR vs PROJECTED — replaces the old fake "Financial Impact" table */}
           {/* <div className="bg-white dark:bg-[#1E293B] rounded-[40px] border border-gray-100 dark:border-gray-800 overflow-auto shadow-sm">
@@ -442,9 +451,9 @@ const Home = () => {
                     Recorded Usage &amp; Forecast
                   </h3>
                   <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                    Recorded usage below is for this calendar month. Forecast dates are shown separately.
+                    Live usage so far vs your AI-projected month-end
                   </p>
-                  {prediction && <div className="text-gray-500 dark:text-gray-400"><ForecastPeriodDetails prediction={prediction} /></div>}
+                  {/* {prediction && <div className="text-gray-500 dark:text-gray-400"><ForecastPeriodDetails prediction={prediction} /></div>} */}
                 </div>
                 <div className="hidden sm:flex w-12 h-12 rounded-2xl bg-brand-blue/10 text-brand-blue items-center justify-center shrink-0">
                   <LuChartLine size={24} />
@@ -615,7 +624,7 @@ const Home = () => {
                       Remaining
                     </p>
                     <p className="text-xl font-black text-emerald-500">
-                      {remaining}
+                      {remaining.toFixed(2)}
                     </p>
                   </div>
                 </div>

@@ -1,5 +1,6 @@
 import { pakistanDate, shiftPakistanDate } from "./pakistanTime.js";
 import { normalizeReadingSchedule } from "./readingSchedule.js";
+import { normalizeWeatherLocation } from "./weatherLocation.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -45,10 +46,19 @@ export function resolveForecastPeriod(schedule = {}, now = new Date()) {
   };
 }
 
-export function isCurrentPrediction(prediction, schedule, now = new Date()) {
+export function isCurrentPrediction(prediction, schedule, now = new Date(), weatherLocation) {
   if (!prediction) return false;
   const period = resolveForecastPeriod(schedule, now);
   const context = prediction.forecastContext;
+  if (weatherLocation !== undefined && prediction.projection) {
+    const key = (value) => {
+      try {
+        const location = normalizeWeatherLocation(value ?? null);
+        return location ? JSON.stringify([location.id, location.latitude, location.longitude]) : null;
+      } catch { return "invalid"; }
+    };
+    if (key(context?.weather?.location) !== key(weatherLocation)) return false;
+  }
   if (!context || context.periodKey !== period.periodKey || context.scheduleKey !== period.scheduleKey) return false;
   if (prediction.projection) {
     return prediction.projection.startDate === period.startDate &&

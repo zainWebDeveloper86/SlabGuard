@@ -80,7 +80,14 @@ function AccountReadingStatus() {
         const { data } = await axiosServerInstance.get("/usage/status/me");
         if (ignore) return;
         
-        const text = getLatestReadingStatus(data?.status);
+        const status = data?.status;
+        if (data?.success !== true || !status || typeof status !== "object" || Array.isArray(status) ||
+            !Object.hasOwn(status, "esp32") || !Object.hasOwn(status, "simulator") ||
+            [status.esp32, status.simulator].some((reading) => reading !== null &&
+              (!reading || typeof reading !== "object" || Array.isArray(reading)))) {
+          throw new Error("Invalid reading status response");
+        }
+        const text = getLatestReadingStatus(status);
         setStatusText(text || "No data received yet");
         setError(false);
       } catch {

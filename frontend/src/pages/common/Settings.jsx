@@ -22,16 +22,23 @@ import { axiosServerInstance, backend_url } from "../../axios.js";
 import { useEffect } from "react";
 import WeatherLocationCard from "../../components/Common/WeatherLocationCard";
 import PeakReminderSetting from "../../components/Common/PeakReminderSetting";
+import { AC_POWER_OPTIONS, AC_HOURS_OPTIONS } from "../../utils/acProfileOptions.js";
+
+const isCustomAcValue = (value, options) => value != null && value !== "" && !options.includes(Number(value));
 
 const DEFAULT_APPLIANCE_FORM = {
   ac_qty: 0,
   ac_type: "Inverter",
   ac_ton: "1.5",
+  ac_input_watts: "",
+  ac_daily_hours: "",
+  ac_input_watts_custom: false,
+  ac_daily_hours_custom: false,
   fridge_qty: 1,
-  oven_type: "Microwave",
+  oven_type: "None",
   water_pump_hrs: "1-2 Hours",
   geyser_type: "Gas",
-  washing_machine_freq: "3 times a week",
+  washing_machine_freq: "2-3 times a week",
   occupancy: "Occupied",
   consentToAlerts: false,
 };
@@ -50,6 +57,8 @@ const Settings = () => {
 
   const [activeTab, setActiveTab] = useState("profile");
   const [savingTab, setSavingTab] = useState(null);
+  const electricityRequestVersion = useRef(0);
+  useEffect(() => () => { electricityRequestVersion.current++; }, []);
 
   // ---------------- IoT Device Pairing ----------------
   const [deviceKey, setDeviceKey] = useState(null);
@@ -209,6 +218,7 @@ const Settings = () => {
       toast.error("Last confirmed reading date cannot be in the future");
       return;
     }
+    const version = ++electricityRequestVersion.current;
     setSavingTab("electricity");
     try {
       const res = await axiosServerInstance.patch("/user/application", {
@@ -217,16 +227,19 @@ const Settings = () => {
         sanctionedLoad: Number(electricityForm.sanctionedLoad),
         unitTarget: Number(electricityForm.unitTarget),
       });
+      if (version !== electricityRequestVersion.current) return;
       if (res.data.success) {
         login({ ...user, ...res.data.user });
         toast.success("Electricity details updated!");
       }
     } catch (error) {
-      toast.error(
-        error.response?.data?.message || "Failed to update electricity details",
-      );
+      if (version === electricityRequestVersion.current) {
+        toast.error(
+          error.response?.data?.message || "Failed to update electricity details",
+        );
+      }
     } finally {
-      setSavingTab(null);
+      if (version === electricityRequestVersion.current) setSavingTab(null);
     }
   };
 
@@ -257,14 +270,19 @@ const Settings = () => {
 
         // Map camelCase from DB → snake_case for frontend state
         setApplianceForm({
-          ac_qty: profile.acQty || 0,
+          ac_qty: profile.acQty ?? 0,
           ac_type: profile.acType || "Inverter",
-          ac_ton: profile.acTonnage || "1.5",
+          ac_ton: profile.acTonnage === 1 ? "1.0" : profile.acTonnage ?? "1.5",
+          ac_input_watts: profile.acInputWatts ?? "",
+          ac_daily_hours: profile.acDailyHours ?? "",
+          ac_input_watts_custom: isCustomAcValue(profile.acInputWatts, AC_POWER_OPTIONS),
+          ac_daily_hours_custom: isCustomAcValue(profile.acDailyHours, AC_HOURS_OPTIONS),
           fridge_qty: profile.fridgeQty ?? 1,
-          oven_type: profile.ovenType || "Microwave",
+          oven_type: profile.ovenType ?? "None",
           water_pump_hrs: profile.waterPumpHours || "1-2 Hours",
           geyser_type: profile.geyserType || "Gas",
-          washing_machine_freq: profile.washingMachineFreq || "3 times a week",
+          washing_machine_freq: profile.washingMachineFreq === "3 times a week"
+            ? "2-3 times a week" : profile.washingMachineFreq ?? "2-3 times a week",
           occupancy: profile.occupancy || "Occupied",
           consentToAlerts: profile.consentToAlerts || false,
         });
@@ -284,12 +302,36 @@ const Settings = () => {
       toast.error("Load the appliance profile successfully before saving. Retry if loading failed.");
       return;
     }
+    for (const [field, label] of [["ac_qty", "AC"], ["fridge_qty", "Refrigerator"]]) {
+      const value = applianceForm[field];
+      if (String(value).trim() === "" || !Number.isSafeInteger(Number(value)) || Number(value) < 0) {
+        toast.error(`${label} quantity must be a non-negative whole number`);
+        return;
+      }
+    }
+    if (String(applianceForm.ac_ton).trim() === "" || !Number.isFinite(Number(applianceForm.ac_ton)) || Number(applianceForm.ac_ton) <= 0) {
+      toast.error("AC tonnage must be a positive number");
+      return;
+    }
+    const optionalNumber = (value) => String(value).trim() === "" ? null : Number(value);
+    const acInputWatts = Number(applianceForm.ac_qty) > 0 ? optionalNumber(applianceForm.ac_input_watts) : null;
+    const acDailyHours = Number(applianceForm.ac_qty) > 0 ? optionalNumber(applianceForm.ac_daily_hours) : null;
+    if (acInputWatts !== null && (!Number.isFinite(acInputWatts) || acInputWatts <= 0)) {
+      toast.error("AC input power must be a positive number in watts");
+      return;
+    }
+    if (acDailyHours !== null && (!Number.isFinite(acDailyHours) || acDailyHours < 0 || acDailyHours > 24)) {
+      toast.error("AC daily use must be between 0 and 24 hours");
+      return;
+    }
     setSavingTab("appliances");
     try {
       const res = await axiosServerInstance.put("/appliance-profile", {
         acQty: Number(applianceForm.ac_qty),
         acType: applianceForm.ac_type,
         acTonnage: Number(applianceForm.ac_ton),
+        acInputWatts,
+        acDailyHours,
         fridgeQty: Number(applianceForm.fridge_qty),
         ovenType: applianceForm.oven_type,
         waterPumpHours: applianceForm.water_pump_hrs,
@@ -300,6 +342,8 @@ const Settings = () => {
       });
       if (res.data.success) {
         toast.success("Appliance details updated!");
+      } else {
+        toast.error(res.data.message || "Failed to update appliances");
       }
     } catch (error) {
       toast.error(
@@ -454,14 +498,6 @@ const Settings = () => {
                         : "Allowed JPG, GIF or PNG. Max size of 3MB"}
                     </p>
                   </div>
-                  {/* <div className="text-center sm:text-left">
-                    <h3 className="text-xl font-black dark:text-white italic">
-                      Your Photo
-                    </h3>
-                    <p className="text-sm text-gray-500">
-                      Photo upload coming soon.
-                    </p>
-                  </div> */}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -622,7 +658,7 @@ const Settings = () => {
                             e.target.value,
                           )
                         }
-                        className="w-full px-4 py-3 rounded-2xl bg-gray-50 dark:bg-gray-900 dark:text-white font-bold"
+                        className="w-full px-4 py-3 rounded-2xl bg-gray-50 dark:bg-gray-900 dark:text-white font-bold scheme-light dark:scheme-dark"
                       />
                     </div>
                     <div className="space-y-2">
@@ -672,9 +708,7 @@ const Settings = () => {
                     </div>
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    For example, 20 to 24 means an expected reading between
-                    those dates each month. These settings are saved for now;
-                    predictions still use calendar months.
+                    Expected meter-reading days, e.g. 20–24 each month.
                   </p>
                   <button
                     type="button"
@@ -802,11 +836,12 @@ const Settings = () => {
                       <input
                         type="number"
                         min="0"
+                        step="1"
                         value={applianceForm.ac_qty}
                         onChange={(e) =>
                           setApplianceForm({
                             ...applianceForm,
-                            ac_qty: Number(e.target.value),
+                            ac_qty: e.target.value,
                           })
                         }
                         className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold"
@@ -854,8 +889,67 @@ const Settings = () => {
                             <option value="2.0">2.0</option>
                           </select>
                         </div>
+                        <fieldset className="md:col-span-2 space-y-3">
+                          <legend className="text-xs font-black uppercase text-gray-400 ml-2">
+                            One AC — optional details
+                          </legend>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {[
+                              { field: "ac_input_watts", label: "Input Power (W)", options: AC_POWER_OPTIONS, unit: "W" },
+                              { field: "ac_daily_hours", label: "Daily Use (Hours)", options: AC_HOURS_OPTIONS, unit: "hours", max: 24 },
+                            ].map(({ field, label, options, unit, max }) => (
+                              <div key={field} className="space-y-2">
+                                <label htmlFor={field} className="text-xs font-black uppercase text-gray-400 ml-2">
+                                  {label}
+                                </label>
+                                <select id={field}
+                                  value={applianceForm[`${field}_custom`] ? "custom" : String(applianceForm[field])}
+                                  onChange={(e) => {
+                                    const value = e.target.value;
+                                    setApplianceForm({ ...applianceForm,
+                                      [field]: value === "custom" ? applianceForm[field] : value,
+                                      [`${field}_custom`]: value === "custom",
+                                    });
+                                  }}
+                                  className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold">
+                                  <option value="">Not sure / leave blank</option>
+                                  {options.map((value) => <option key={value} value={String(value)}>{value} {unit}</option>)}
+                                  <option value="custom">Custom</option>
+                                </select>
+                                {applianceForm[`${field}_custom`] && (
+                                  <div className="space-y-2">
+                                    <label htmlFor={`${field}_custom`} className="text-xs font-bold text-gray-500 dark:text-gray-400">
+                                      {`Custom ${label}`}
+                                    </label>
+                                    <input id={`${field}_custom`} type="number" min="0" max={max} step="any"
+                                      value={applianceForm[field]}
+                                      onChange={(e) => setApplianceForm({ ...applianceForm, [field]: e.target.value })}
+                                      placeholder="Enter exact value"
+                                      className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold" />
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            For one AC only. Use electrical input watts, not cooling capacity.
+                          </p>
+                        </fieldset>
                       </>
                     )}
+                    <div className="space-y-2">
+                      <label className="text-xs font-black uppercase text-gray-400 ml-2">
+                        Refrigerator Qty
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={applianceForm.fridge_qty}
+                        onChange={(e) => setApplianceForm({ ...applianceForm, fridge_qty: e.target.value })}
+                        className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -900,6 +994,7 @@ const Settings = () => {
                         }
                         className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold"
                       >
+                        <option>None</option>
                         <option>Less than 1 Hour</option>
                         <option>1-2 Hours</option>
                         <option>More than 2 Hours</option>
@@ -953,6 +1048,7 @@ const Settings = () => {
                         }
                         className="w-full px-6 py-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-transparent focus:border-brand-blue outline-none dark:text-white font-bold"
                       >
+                        <option>None</option>
                         <option>1 time a week</option>
                         <option>2-3 times a week</option>
                         <option>4-5 times a week</option>

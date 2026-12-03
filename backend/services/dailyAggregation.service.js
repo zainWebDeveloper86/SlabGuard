@@ -9,19 +9,21 @@ import { isScheduledPeak, resolvePeakHours } from "../../shared/peakSchedule.js"
 
 const isWeekend = (date) => [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay());
 
-function splitByPeakHours(hourlyLogs, tariff) {
+function splitByPeakHours(hourlyLogs, tariff, totalUnits) {
   let peakUnits = 0;
-  let offPeakUnits = 0;
 
   for (const log of hourlyLogs) {
     const isPeak = isScheduledPeak(tariff, log.hour);
     if (isPeak) peakUnits += log.units;
-    else offPeakUnits += log.units;
   }
 
+  // Keep the rounded daily total authoritative. Allocate its remaining
+  // hundredths to off-peak so independently rounded parts cannot invent units.
+  const totalHundredths = Math.round(totalUnits * 100);
+  const peakHundredths = Math.min(totalHundredths, Math.round(peakUnits * 100));
   return {
-    peakUnits: Math.round(peakUnits * 100) / 100,
-    offPeakUnits: Math.round(offPeakUnits * 100) / 100,
+    peakUnits: peakHundredths / 100,
+    offPeakUnits: (totalHundredths - peakHundredths) / 100,
   };
 }
 
@@ -31,7 +33,7 @@ export async function aggregateSpecificDate(targetDate) {
   const temp = await getHistoricalTemperature(dateString);
 
   const tariff = await Tariff.findOne();
-  if (!resolvePeakHours(tariff, dateString)) throw new Error("Invalid peak window: no saved schedule for this date");
+  const hasPeakSchedule = Boolean(resolvePeakHours(tariff, dateString));
 
   // ✅ Fetch users with meterType too
   const users = await User.find({
@@ -39,6 +41,7 @@ export async function aggregateSpecificDate(targetDate) {
   }).select("meterType"); // only fetch what we need
 
   let processed = 0;
+  let missingPeakSchedule = false;
 
   for (const user of users) {
     const hourlyLogs = await HourlyUsage.find({
@@ -47,6 +50,10 @@ export async function aggregateSpecificDate(targetDate) {
     });
 
     if (hourlyLogs.length === 0) continue;
+    if (user.meterType === "three" && !hasPeakSchedule) {
+      missingPeakSchedule = true;
+      continue;
+    }
 
     const distinctHours = new Set();
     for (const log of hourlyLogs) {
@@ -77,7 +84,7 @@ export async function aggregateSpecificDate(targetDate) {
     let offPeakUnits = 0;
 
     if (user.meterType === "three") {
-      const split = splitByPeakHours(hourlyLogs, tariff);
+      const split = splitByPeakHours(hourlyLogs, tariff, totalUnits);
       peakUnits = split.peakUnits;
       offPeakUnits = split.offPeakUnits;
     }
@@ -99,6 +106,9 @@ export async function aggregateSpecificDate(targetDate) {
     processed++;
   }
 
+  // Still report the three-phase configuration error, after independent
+  // single-phase totals have been handled regardless of account order.
+  if (missingPeakSchedule) throw new Error("Invalid peak window: no saved schedule for this date");
   return processed;
 }
 

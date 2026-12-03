@@ -1,9 +1,8 @@
 import LogoIcon from "../../assets/Frame2.svg";
 import { FaXTwitter, FaGithub, FaLinkedin } from "react-icons/fa6";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
-const MobileBottombar = () => {
-  const navigate = useNavigate();
+const MobileBottombar = ({ homePath = "/" }) => {
 
   return (
     <footer
@@ -24,15 +23,15 @@ const MobileBottombar = () => {
       >
         {/* LOGO */}
         <div className="flex justify-center md:justify-start">
-          <button
-            onClick={() => navigate("/home")}
+          <Link to={homePath} aria-label="SlabGuard home"
             className="flex items-center gap-2 cursor-pointer"
           >
             <img
               src={LogoIcon}
+              alt="SlabGuard"
               className="h-8 transition-transform duration-300 hover:scale-110"
             />
-          </button>
+          </Link>
         </div>
 
         {/* ICONS */}

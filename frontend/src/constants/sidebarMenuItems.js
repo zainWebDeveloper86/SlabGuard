@@ -41,7 +41,7 @@ export const sidebarMenuItems = {
       items: [
         { name: "Tariff Guide", path: "/tariff", icon: LuTable },
         { name: "Energy Saving Hacks", path: "/tips", icon: LuLightbulb },
-        { name: "About SlabGuard", path: "/about-slabguard", icon: LuInfo },
+        // { name: "About SlabGuard", path: "/about-slabguard", icon: LuInfo },
       ],
     },
     {

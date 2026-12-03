@@ -20,8 +20,13 @@ MIN_DAYS_REQUIRED = 10
 class DailyPoint(BaseModel):
     ds: date  # calendar date "YYYY-MM-DD" — Prophet's required column name
     y: float = Field(ge=0, allow_inf_nan=False)
-    temp: Optional[float] = None
+    temp: Optional[float] = Field(default=None, allow_inf_nan=False)
     is_holiday: Optional[bool] = False
+
+
+class TemperaturePoint(BaseModel):
+    ds: date
+    temp: float = Field(allow_inf_nan=False)
 
 
 class ForecastRequest(BaseModel):
@@ -29,6 +34,7 @@ class ForecastRequest(BaseModel):
     days_to_forecast: int = Field(default=14, ge=1, le=366)
     forecast_start: Optional[date] = None
     forecast_end: Optional[date] = None
+    temperatures: List[TemperaturePoint] = Field(default_factory=list, max_length=366)
 
 
 class ForecastPoint(BaseModel):
@@ -58,6 +64,13 @@ def forecast(payload: ForecastRequest):
         span = (payload.forecast_end - payload.forecast_start).days
         if span < 0 or span >= 366:
             raise HTTPException(status_code=400, detail="Forecast range must contain 1 to 366 days.")
+    supplied_temperatures = {}
+    for point in payload.temperatures:
+        if point.ds in supplied_temperatures:
+            raise HTTPException(status_code=400, detail="Temperature dates must be unique.")
+        if payload.forecast_start is not None and not payload.forecast_start <= point.ds <= payload.forecast_end:
+            raise HTTPException(status_code=400, detail="Temperature date is outside the forecast range.")
+        supplied_temperatures[point.ds] = point.temp
     if len(payload.history) < MIN_DAYS_REQUIRED:
         raise HTTPException(
             status_code=400,
@@ -104,9 +117,13 @@ def forecast(payload: ForecastRequest):
     # we know the future's actual weekday, so is_holiday for future dates is exact — not a guess, unlike temperature
     future["is_holiday"] = future["ds"].dt.dayofweek.isin([5, 6]).astype(int)
     if use_temp:
-        # Naive assumption for future temperature: hold at the recent average. Documented limitation — a real weather-forecast API (not just current weather) would replace this later.
+        # Selected-city weather covers available dates. Known training dates
+        # retain their training temperature; missing dates use the training mean.
         known_temperatures = df.set_index("ds")["temp"]
-        future["temp"] = future["ds"].map(known_temperatures).fillna(df["temp"].mean())
+        weather_temperatures = {pd.Timestamp(ds): temp for ds, temp in supplied_temperatures.items()}
+        future["temp"] = future["ds"].map(known_temperatures).fillna(
+            future["ds"].map(weather_temperatures)
+        ).fillna(df["temp"].mean())
 
     forecast_df = model.predict(future)
 

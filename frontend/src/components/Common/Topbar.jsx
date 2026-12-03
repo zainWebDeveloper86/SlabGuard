@@ -1,4 +1,5 @@
-import { LuSun, LuMoon, LuSearch, LuLogOut, LuSettings } from "react-icons/lu";
+import { LuSun, LuMoon, LuLogOut, LuSettings } from "react-icons/lu";
+import PageSearch from "./PageSearch";
 import { RiMenu4Fill } from "react-icons/ri";
 
 import { useTheme } from "../../hooks/useTheme";
@@ -116,15 +117,8 @@ const Topbar = ({ setMobileOpen }) => {
       {/* RIGHT */}
       <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-gray-100/90 dark:bg-gray-800/60 backdrop-blur-md">
         {/* SEARCH */}
-        <div className="relative hidden sm:block">
-          <LuSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-
-          <input
-            type="text"
-            placeholder="Search..."
-            className="w-44 md:w-64 pl-9 pr-3 py-1.5 rounded-full bg-gray-200/90 dark:bg-gray-800 border border-transparent text-sm text-gray-700 dark:text-gray-300 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-blue/40 transition-all duration-200"
-          />
-        </div>
+        <PageSearch key={JSON.stringify([user?._id, user?.role, location.key, location.pathname])}
+          role={user?.role} onNavigate={navigate} onOpen={() => setOpen(false)} />
 
         {/* THEME BUTTON */}
         <button

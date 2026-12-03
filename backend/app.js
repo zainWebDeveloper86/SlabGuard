@@ -16,6 +16,7 @@ import alertRouter from "./routes/alert.routes.js";
 import broadcastRouter from "./routes/broadcast.routes.js";
 import supportTicketRouter from "./routes/supportTicket.routes.js";
 import weatherRouter from "./routes/weather.routes.js";
+import savingAssistantRouter from "./routes/savingAssistant.routes.js";
 
 const app = express();
 
@@ -46,6 +47,7 @@ app.use("/api/alerts", alertRouter);
 app.use("/api/broadcast", broadcastRouter);
 app.use("/api/support-tickets", supportTicketRouter);
 app.use("/api/weather", weatherRouter);
+app.use("/api/saving-assistant", savingAssistantRouter);
 
 // handling middlewares
 app.use(errorMiddleware);

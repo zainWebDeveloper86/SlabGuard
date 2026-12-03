@@ -1,5 +1,4 @@
-import { useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import {
   LuZap, LuBrain, LuBell, LuHistory,
@@ -7,14 +6,13 @@ import {
 } from "react-icons/lu";
 
 const Startup = () => {
-  const navigate = useNavigate();
-  const { user } = useAuth();
-
-  useEffect(() => {
-    if (user?.isLogin) {
-      navigate("/home", { replace: true });
-    }
-  }, [user, navigate]);
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (user?.isLogin) {
+    const destination = !user.applicationCompleted ? "/application-form"
+      : user.role === "admin" ? "/admin" : "/home";
+    return <Navigate to={destination} replace />;
+  }
 
   const features = [
     {

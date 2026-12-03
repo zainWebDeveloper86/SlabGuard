@@ -13,6 +13,7 @@ import axios from "axios";
 import dotenv from "dotenv";
 dotenv.config();
 import fs from "fs";
+import { pakistanDayBounds, pakistanHour, shiftPakistanDate } from "../utils/pakistanTime.js";
 
 const API_BASE = process.env.SIMULATOR_API_BASE || "http://localhost:8080/api";
 
@@ -46,6 +47,11 @@ async function sendReading(units, timestamp) {
 }
 
 async function backfill(days) {
+  if (!Number.isInteger(days) || days < 1) {
+    console.error("Backfill days must be a positive whole number, e.g. --backfill=30.");
+    process.exitCode = 1;
+    return;
+  }
   // console.log(`Backfilling ${days} completed days of simulated hourly data ...`);
   console.log(`Backfilling ${days} completed days of simulated hourly data (excluding today)...`);
   const now = new Date();
@@ -53,10 +59,9 @@ async function backfill(days) {
 
   // for (let d = days; d >= 0; d--) {
   for (let d = days; d > 0; d--) {
+    const { start: dayStart } = pakistanDayBounds(shiftPakistanDate(now, -d));
     for (let h = 0; h < 24; h++) {
-      const timestamp = new Date(now);
-      timestamp.setDate(timestamp.getDate() - d);
-      timestamp.setHours(h, 0, 0, 0);
+      const timestamp = new Date(dayStart.getTime() + h * 3600000);
       if (timestamp > now) continue; // don't simulate the future
 
       try {
@@ -75,9 +80,10 @@ async function backfill(days) {
 
 async function liveTick() {
   const now = new Date();
-  const units = simulateHourlyUnits(now.getHours());
+  const hour = pakistanHour(now);
+  const units = simulateHourlyUnits(hour);
   await sendReading(units, now.toISOString());
-  console.log(`✅ Sent ${units} units for hour ${now.getHours()}:00`);
+  console.log(`✅ Sent ${units} units for hour ${hour}:00 PKT`);
 }
 
 const arg = process.argv.find(
